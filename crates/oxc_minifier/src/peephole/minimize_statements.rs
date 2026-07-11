@@ -503,6 +503,7 @@ impl<'a> PeepholeOptimizations {
         ctx: &mut TraverseCtx<'a>,
     ) {
         if let Some(first_decl) = var_decl.declarations.first_mut()
+            && !Self::declarator_is_dead_marked(first_decl, ctx)
             && let Some(first_decl_init) = first_decl.init.as_mut()
             && Self::substitute_single_use_symbol_in_statement(first_decl_init, result, ctx, false)
         {
@@ -538,6 +539,20 @@ impl<'a> PeepholeOptimizations {
                     if Self::remove_unused_expression(&mut init, ctx) {
                         ctx.drop_expression(&init);
                     } else {
+                        // See `symbol_liveness::debug_assert_no_dead_references`:
+                        // residue of a dead-marked declarator must only carry
+                        // live references.
+                        #[cfg(debug_assertions)]
+                        if let BindingPattern::BindingIdentifier(id) = &decl.id
+                            && let Some(symbol_id) = id.symbol_id.get()
+                            && ctx.state.symbol_is_dead(symbol_id)
+                        {
+                            crate::symbol_liveness::debug_assert_no_dead_references(
+                                &init,
+                                ctx.scoping(),
+                                &ctx.state.dead_symbols,
+                            );
+                        }
                         result.push(Statement::new_expression_statement(init.span(), init, ctx));
                     }
                 }
@@ -1013,6 +1028,7 @@ impl<'a> PeepholeOptimizations {
             match init {
                 ForStatementInit::VariableDeclaration(var_decl) => {
                     if let Some(first_decl) = var_decl.declarations.first_mut()
+                        && !Self::declarator_is_dead_marked(first_decl, ctx)
                         && let Some(first_decl_init) = first_decl.init.as_mut()
                     {
                         let is_block_scoped_decl = !first_decl.kind.is_var();
@@ -1041,19 +1057,33 @@ impl<'a> PeepholeOptimizations {
         if let Some(ForStatementInit::VariableDeclaration(var_decl)) = &mut for_stmt.init {
             let old_len = var_decl.declarations.len();
             var_decl.declarations.retain_mut(|decl| {
-                let should_keep = !Self::should_remove_unused_declarator(decl, ctx)
-                    || decl
-                        .init
-                        .as_ref()
-                        .is_some_and(|init| Self::has_side_effects_or_preserved_iife(init, ctx));
-                if !should_keep {
-                    // Same leak hazard as `remove_unused_variable_declaration`:
-                    // the `retain` silently drops the declarator, so its refs
-                    // (init and TS type annotation) need an explicit walk to
-                    // reach `PassDirty`.
-                    ctx.drop_variable_declarator(decl);
+                if !Self::should_remove_unused_declarator(decl, ctx) {
+                    return true;
                 }
-                should_keep
+                if let Some(init) = &decl.init
+                    && Self::has_side_effects_or_preserved_iife(init, ctx)
+                {
+                    // A removable declarator kept whole for its init's side
+                    // effects is residue in executing position, exactly like
+                    // the expression-statement residue path in
+                    // `handle_variable_declaration` — same invariant, same
+                    // backstop.
+                    #[cfg(debug_assertions)]
+                    if Self::declarator_is_dead_marked(decl, ctx) {
+                        crate::symbol_liveness::debug_assert_no_dead_references(
+                            init,
+                            ctx.scoping(),
+                            &ctx.state.dead_symbols,
+                        );
+                    }
+                    return true;
+                }
+                // Same leak hazard as `remove_unused_variable_declaration`:
+                // the `retain` silently drops the declarator, so its refs
+                // (init and TS type annotation) need an explicit walk to
+                // reach `PassDirty`.
+                ctx.drop_variable_declarator(decl);
+                false
             });
             if old_len != var_decl.declarations.len() {
                 if var_decl.declarations.is_empty() {
@@ -1297,6 +1327,25 @@ impl<'a> PeepholeOptimizations {
         }
     }
 
+    /// Whether the liveness analysis dead-marked this declarator's binding.
+    /// Such a declarator is about to be removed
+    /// (`should_remove_unused_declarator`), so it must not be a single-use
+    /// substitution DESTINATION: inlining a side-effectful init into it flips
+    /// it to kept-for-residue, and the residue still carries the dead-cycle
+    /// references whose targets this same pass removes (the zero-residue
+    /// candidacy contract — see the `symbol_liveness` module doc). Candidacy
+    /// cannot pre-judge this, because it evaluates the init BEFORE the
+    /// substitution rewrites it.
+    fn declarator_is_dead_marked(decl: &VariableDeclarator<'a>, ctx: &TraverseCtx<'a>) -> bool {
+        if let BindingPattern::BindingIdentifier(id) = &decl.id
+            && let Some(symbol_id) = id.symbol_id.get()
+        {
+            ctx.state.symbol_is_dead(symbol_id)
+        } else {
+            false
+        }
+    }
+
     /// Inline single-use variable declarations where possible:
     /// ```js
     /// // before
@@ -1309,6 +1358,9 @@ impl<'a> PeepholeOptimizations {
     ///
     /// part of `mangleStmts`: <https://github.com/evanw/esbuild/blob/v0.25.9/internal/js_parser/js_parser.go#L9111-L9189>
     /// `substituteSingleUseSymbolInStmt`: <https://github.com/evanw/esbuild/blob/v0.25.9/internal/js_parser/js_parser.go#L9583>
+    ///
+    /// Callers must not pass a dead-marked declarator's init as the
+    /// destination (see [`Self::declarator_is_dead_marked`]).
     fn substitute_single_use_symbol_in_statement(
         expr_in_stmt: &mut Expression<'a>,
         stmts: &mut ArenaVec<'a, Statement<'a>>,
@@ -1370,6 +1422,10 @@ impl<'a> PeepholeOptimizations {
         let mut i = 1;
         while i < declarations.len() {
             let (prev_decls, [decl, ..]) = declarations.split_at_mut(i) else { unreachable!() };
+            if Self::declarator_is_dead_marked(decl, ctx) {
+                i += 1;
+                continue;
+            }
             let Some(decl_init) = &mut decl.init else {
                 i += 1;
                 continue;

@@ -135,7 +135,7 @@ use crate::{
 #[cfg(debug_assertions)]
 mod validate;
 #[cfg(debug_assertions)]
-pub use validate::compute_dead_symbols;
+pub use validate::{compute_dead_symbols, debug_assert_no_dead_references};
 
 // ========================================================================
 // Shared predicates: the gate definitions (rules 1 and 2)

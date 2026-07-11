@@ -277,3 +277,41 @@ impl<'a> Visit<'a> for Collector<'_, '_> {
         self.walk_declaration(candidate, |v| walk_variable_declarator(v, it));
     }
 }
+
+/// Debug backstop for the residue paths in `handle_variable_declaration`
+/// and `handle_for_statement`: when a DEAD-marked declarator's initializer
+/// survives (as an expression statement, or kept whole in a for-init),
+/// none of its references may resolve to a dead-marked symbol. Residue
+/// from a dead-cycle member can only contain references that were
+/// attributed outward as roots (hence live) — candidacy excludes
+/// residue-leaving init kinds, and `declarator_is_dead_marked` blocks
+/// single-use inlining INTO a dead declarator's init. This is the
+/// declarator-side twin of the extracts-nothing `debug_assert` at the
+/// class removal site, guarding the one direction a future pass could
+/// silently break: rewriting a candidate's init, between the stale
+/// collection and this pass's removal, into a shape that still carries a
+/// dead-region reference.
+pub fn debug_assert_no_dead_references(
+    expr: &Expression<'_>,
+    scoping: &Scoping,
+    dead_symbols: &BitSet<'_>,
+) {
+    struct Checker<'b, 'c> {
+        scoping: &'b Scoping,
+        dead_symbols: &'b BitSet<'c>,
+    }
+    impl<'a> Visit<'a> for Checker<'_, '_> {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            if let Some(reference_id) = it.reference_id.get()
+                && let Some(symbol_id) = self.scoping.get_reference(reference_id).symbol_id()
+            {
+                debug_assert!(
+                    !self.dead_symbols.contains(symbol_id.index()),
+                    "residue of a dead-marked declarator references dead-marked symbol `{}`",
+                    self.scoping.symbol_name(symbol_id)
+                );
+            }
+        }
+    }
+    Checker { scoping, dead_symbols }.visit_expression(expr);
+}

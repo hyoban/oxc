@@ -1021,7 +1021,9 @@ impl<'a> PeepholeOptimizations {
             // Nothing to extract by construction: `RemovesClean` means pure
             // heritage, no present static values, pure computed keys — so
             // the extraction walk (which would re-run the classifier's
-            // purity checks to extract nothing) is skipped.
+            // purity checks to extract nothing) is skipped. The
+            // extracts-nothing `debug_assert` at the class removal site in
+            // `remove_unused_declaration.rs` encodes exactly this.
             ClassRemovability::RemovesClean => {}
             ClassRemovability::Extracts => {
                 // Extract the evaluation-time expressions. The heritage and

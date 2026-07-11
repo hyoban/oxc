@@ -771,3 +771,17 @@ fn dce_remove_unreachable_after_terminating_statement() {
         "export function f(c) {\n\t{\n\t\tif (c) return g();\n\t\tfunction g() {\n\t\t\treturn 1;\n\t\t}\n\t}\n\treturn tail();\n}",
     );
 }
+
+// #13105: dead recursive/cyclic declarations must also drop in dce-only mode
+// (rolldown's per-module treeshake preprocess).
+#[test]
+fn dce_recursive_unused_functions() {
+    test("function f() { f() }", "");
+    test("function c() { d() } function d() { c() }", "");
+    // Cycle whose only external root sits in dead code: needs the mid-loop
+    // recompute trigger (pass 2), not just the initial compute.
+    test("if (false) c(); function c() { d() } function d() { c() }", "");
+    // Live references root the cycle.
+    test_same("function f() {\n\tf();\n}\nconsole.log(f);");
+    test_same("export function f() {\n\tf();\n}");
+}
