@@ -504,8 +504,9 @@ impl<'a> PeepholeOptimizations {
     ) {
         if let Some(first_decl) = var_decl.declarations.first_mut()
             && let Some(first_decl_init) = first_decl.init.as_mut()
+            && Self::substitute_single_use_symbol_in_statement(first_decl_init, result, ctx, false)
         {
-            Self::substitute_single_use_symbol_in_statement(first_decl_init, result, ctx, false);
+            Self::log_substituted_declarator(first_decl, ctx);
         }
         Self::substitute_single_use_symbol_within_declaration(
             var_decl.kind,
@@ -1015,12 +1016,14 @@ impl<'a> PeepholeOptimizations {
                         && let Some(first_decl_init) = first_decl.init.as_mut()
                     {
                         let is_block_scoped_decl = !first_decl.kind.is_var();
-                        Self::substitute_single_use_symbol_in_statement(
+                        if Self::substitute_single_use_symbol_in_statement(
                             first_decl_init,
                             result,
                             ctx,
                             is_block_scoped_decl,
-                        );
+                        ) {
+                            Self::log_substituted_declarator(first_decl, ctx);
+                        }
                     }
                     Self::substitute_single_use_symbol_within_declaration(
                         var_decl.kind,
@@ -1278,6 +1281,22 @@ impl<'a> PeepholeOptimizations {
         }
     }
 
+    /// A successful single-use substitution rewrote this declarator's init
+    /// AFTER the in-pass liveness collection classified the site (enter
+    /// hooks precede the statement-level rewrite), so the flushed candidacy
+    /// would be judged on a shape that no longer exists — the moved-in init
+    /// may not drop whole. Force-root the destination so it (and, through
+    /// its edges, everything the new init references) stays live until the
+    /// next pass re-collects the settled shape. See
+    /// `LivenessCollect::force_root_log`.
+    fn log_substituted_declarator(decl: &VariableDeclarator<'a>, ctx: &mut TraverseCtx<'a>) {
+        if let BindingPattern::BindingIdentifier(id) = &decl.id
+            && let Some(symbol_id) = id.symbol_id.get()
+        {
+            ctx.state.liveness.log_force_root(symbol_id);
+        }
+    }
+
     /// Inline single-use variable declarations where possible:
     /// ```js
     /// // before
@@ -1361,6 +1380,7 @@ impl<'a> PeepholeOptimizations {
             );
             if old_len != new_len {
                 changed = true;
+                Self::log_substituted_declarator(&declarations[i], ctx);
                 let drop_count = old_len - new_len;
                 // Same drop-walk requirement as the truncate above: the
                 // drained declarators' type annotations can hold references.
