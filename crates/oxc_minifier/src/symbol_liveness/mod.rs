@@ -189,7 +189,7 @@ impl MayHaveSideEffectsContext<'_> for LivenessCtx<'_> {
 /// no matter where its declaration statement sits: a block `var` hoists
 /// its BINDING to the root while its statement stays at removable block
 /// depth.
-fn symbol_is_script_global(scoping: &Scoping, is_script: bool, symbol_id: SymbolId) -> bool {
+pub fn symbol_is_script_global(scoping: &Scoping, is_script: bool, symbol_id: SymbolId) -> bool {
     is_script && scoping.symbol_scope_id(symbol_id) == scoping.root_scope_id()
 }
 
@@ -202,7 +202,16 @@ fn symbol_is_script_global(scoping: &Scoping, is_script: bool, symbol_id: Symbol
 /// re-assignment of the alias is invisible to reference resolution — no
 /// such declaration is a safe candidate. Applies to sloppy non-script
 /// code too (`.cjs`), so this checks strictness, not `is_script`.
-fn is_unmodeled_annex_b_alias(scoping: &Scoping, func: &Function<'_>, symbol_id: SymbolId) -> bool {
+///
+/// The count-based removal arm shares this gate: a later duplicate
+/// without a self-reference has ZERO resolved references (outer calls all
+/// resolve to the first hoisted duplicate), yet its alias re-assignment
+/// is what later calls observe.
+pub fn is_unmodeled_annex_b_alias(
+    scoping: &Scoping,
+    func: &Function<'_>,
+    symbol_id: SymbolId,
+) -> bool {
     // Annex B.3.3 covers plain functions only; async/generator block
     // functions are purely lexical and accurately modeled.
     if func.r#async || func.generator {

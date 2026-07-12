@@ -592,9 +592,12 @@ fn keep_annex_b_block_level_function() {
     // binding at runtime (Annex B.3.3), and `Scoping` resolves outer
     // references to the FIRST same-named block function only, so later
     // duplicates' runtime re-assignments are invisible to reference
-    // resolution. None of these declarations are safe liveness candidates.
-    // (The zero-reference variant `{ function f() {} }` is still removed by
-    // the count-based path — pre-existing.)
+    // resolution. None of these declarations are safe removals — the
+    // count-based arm shares the `is_unmodeled_annex_b_alias` gate with
+    // liveness candidacy. (A hoisted-first-duplicate binding IS accurately
+    // modeled; when genuinely unreferenced it stays removable — see
+    // `remove_sloppy_block_level_async_and_generator_functions` for the
+    // other carve-out.)
     test_same_options_source_type("{ function f() { f() } }", source_type, &options);
     test_same_options_source_type(
         "function o() { { function f() { console.log(1) } } f(); { function f() { console.log(2), g(f) } } f(); } o();",
@@ -606,6 +609,78 @@ fn keep_annex_b_block_level_function() {
     test_same_options_source_type(
         "function o() { { function f() { console.log(1) } } f(); { function f() { console.log(2), g(f) } } f(); } o();",
         SourceType::cjs(),
+        &options,
+    );
+}
+
+// A later duplicate WITHOUT a self-reference has zero resolved references
+// (outer calls all resolve to the first hoisted duplicate), so only the
+// count-based arm's `is_unmodeled_annex_b_alias` gate keeps it: its runtime
+// var-alias re-assignment is what makes the second `f()` call print "2",
+// and removing it instead re-routes that call into the first duplicate.
+#[test]
+fn keep_annex_b_duplicate_block_function_with_zero_references() {
+    let options = CompressOptions::smallest();
+    for source_type in [SourceType::cjs().with_script(true), SourceType::cjs()] {
+        test_same_options_source_type(
+            "function o() { { function f() { console.log(1) } } f(); { function f() { console.log(2) } } f(); } o();",
+            source_type,
+            &options,
+        );
+        // Removing the zero-reference duplicate here would leave the first
+        // duplicate calling itself forever (RangeError) instead of printing
+        // "second". (The `f(); return 1` → `return f(), 1` fold is fine —
+        // only the two `function f` declarations are load-bearing.)
+        test_options_source_type(
+            "function o() { { function f() { f() } } { function f() { console.log('second') } } f(); return 1 } g(o());",
+            "function o() { { function f() { f() } } { function f() { console.log('second') } } return f(), 1 } g(o());",
+            source_type,
+            &options,
+        );
+        // Both duplicates dead: the alias target (the hoisted first
+        // duplicate) has no live references, so the later duplicate must be
+        // removable in the SAME pass (`annex_b_alias_target_is_live`) — a
+        // blanket gate here loses idempotency, with the later duplicate only
+        // removable on a fresh parse once the binder hoists the survivor.
+        // (Known limitation, pre-existing: a dead later duplicate WITH a
+        // self-reference is reachable by neither arm — force-rooted by
+        // candidacy, refcount 1 for the count arm — so that shape still
+        // converges only on a fresh parse.)
+        test_options_source_type(
+            "function o() { { function f() { f() } } { function f() { console.log('2') } } return 1 } g(o());",
+            "function o() { return 1 } g(o());",
+            source_type,
+            &options,
+        );
+    }
+}
+
+// Zero live references do not prove the alias write unobservable when the
+// target binding itself survives (`annex_b_alias_target_is_live`).
+#[test]
+fn keep_annex_b_duplicate_when_alias_target_survives() {
+    let options = CompressOptions::smallest();
+    let source_type = SourceType::cjs().with_script(true);
+    // Script-global target: kept by the script gate however few references
+    // it has; a second script reading `f` must observe the duplicate's
+    // re-assignment (prints 2, not 1).
+    test_same_options_source_type(
+        "function f() { console.log(1) } { function f() { console.log(2) } }",
+        source_type,
+        &options,
+    );
+    // Eval-read `var` target: root DirectEval keeps `var f` alive, and the
+    // eval reads it without a resolved reference.
+    test_same_options_source_type(
+        "function o() { var f; { function f() { console.log(2) } } eval('f()') } o();",
+        source_type,
+        &options,
+    );
+    // Eval-read hoisted first duplicate (no explicit `var`): the binding
+    // lives in the declaring var scope, which carries the eval flag.
+    test_same_options_source_type(
+        "function o() { { function f() { console.log(1) } } eval('f()') } o();",
+        source_type,
         &options,
     );
 }

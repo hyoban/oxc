@@ -122,6 +122,24 @@ impl<'a> PeepholeOptimizations {
         let Some(symbol_id) = id.symbol_id.get() else { return };
         if Self::keep_top_level_var_in_script_mode(ctx)
             || ctx.current_scope_flags().contains_direct_eval()
+            // This site runs at the statement's scope, but the binding lives
+            // in its DECLARING scope — the var scope, once Annex B hoists a
+            // block-level function. Direct eval anywhere below that scope
+            // reads the binding without a resolved reference, and upward
+            // flag propagation matches lexical readability exactly.
+            || ctx
+                .scoping()
+                .scope_flags(ctx.scoping().symbol_scope_id(symbol_id))
+                .contains_direct_eval()
+        {
+            return;
+        }
+        // Gates BOTH arms of `symbol_has_no_live_references`: a later sloppy
+        // duplicate block function can reach zero resolved references (all
+        // outer calls resolve to the first hoisted duplicate) while staying
+        // live through its runtime var-alias re-assignment.
+        if symbol_liveness::is_unmodeled_annex_b_alias(ctx.scoping(), f, symbol_id)
+            && Self::annex_b_alias_target_is_live(symbol_id, ctx)
         {
             return;
         }
@@ -165,6 +183,42 @@ impl<'a> PeepholeOptimizations {
         }) {
             ctx.replace_statement(stmt, changed);
         }
+    }
+
+    /// An unmodeled Annex B duplicate's runtime alias write is observable
+    /// only through the same-named binding in the enclosing var scope (the
+    /// hoisted first duplicate — or a parameter, in which case the hoist
+    /// was blocked and no alias write happens at all). When that binding
+    /// cannot be read, the re-assignment is unobservable and a
+    /// zero-reference duplicate is truly dead. Without this the
+    /// both-duplicates-dead shape loses idempotency: the later duplicate
+    /// only becomes removable on a fresh parse, once the binder hoists the
+    /// survivor.
+    ///
+    /// Zero live references alone do NOT prove the target unreadable: a
+    /// script-global target stays cross-script observable however few
+    /// references it has, and direct eval at or below the target's scope
+    /// reads it without a resolved reference (the root `DirectEval` flag
+    /// also disables declarator removal, so a `var` target survives). The
+    /// eval check leans on upward flag propagation, which matches lexical
+    /// readability: an eval that can see the target flags the target's
+    /// scope; an eval outside it cannot read the binding at all.
+    fn annex_b_alias_target_is_live(symbol_id: SymbolId, ctx: &TraverseCtx<'a>) -> bool {
+        let scoping = ctx.scoping();
+        let name = scoping.symbol_ident(symbol_id);
+        scoping
+            .scope_ancestors(scoping.symbol_scope_id(symbol_id))
+            .find(|&scope_id| scoping.scope_flags(scope_id).is_var())
+            .and_then(|var_scope| scoping.get_binding(var_scope, name))
+            .is_some_and(|target| {
+                !Self::symbol_has_no_live_references(target, ctx)
+                    || symbol_liveness::symbol_is_script_global(
+                        scoping,
+                        ctx.source_type().is_script(),
+                        target,
+                    )
+                    || scoping.scope_flags(scoping.symbol_scope_id(target)).contains_direct_eval()
+            })
     }
 
     /// Do remove top level vars in script mode.
