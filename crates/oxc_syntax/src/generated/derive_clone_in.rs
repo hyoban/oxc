@@ -13,13 +13,22 @@ use crate::operator::*;
 impl<'new_alloc> CloneIn<'new_alloc> for NumberBase {
     type Cloned = NumberBase;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -27,13 +36,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for NumberBase {
 impl<'new_alloc> CloneIn<'new_alloc> for BigintBase {
     type Cloned = BigintBase;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -41,13 +59,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for BigintBase {
 impl<'new_alloc> CloneIn<'new_alloc> for AssignmentOperator {
     type Cloned = AssignmentOperator;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -55,13 +82,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for AssignmentOperator {
 impl<'new_alloc> CloneIn<'new_alloc> for BinaryOperator {
     type Cloned = BinaryOperator;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -69,13 +105,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for BinaryOperator {
 impl<'new_alloc> CloneIn<'new_alloc> for LogicalOperator {
     type Cloned = LogicalOperator;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -83,13 +128,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for LogicalOperator {
 impl<'new_alloc> CloneIn<'new_alloc> for UnaryOperator {
     type Cloned = UnaryOperator;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }
@@ -97,13 +151,22 @@ impl<'new_alloc> CloneIn<'new_alloc> for UnaryOperator {
 impl<'new_alloc> CloneIn<'new_alloc> for UpdateOperator {
     type Cloned = UpdateOperator;
 
-    #[inline(always)]
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        *self
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
     }
 
     #[inline(always)]
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        _with_semantic_ids: bool,
+    ) -> Self::Cloned {
         *self
     }
 }

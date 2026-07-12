@@ -44,6 +44,27 @@ pub trait CloneIn<'new_alloc>: Sized {
     fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
         self.clone_in(allocator)
     }
+
+    /// Clone `self` into `allocator`, threading whether semantic ids should be preserved as a
+    /// runtime flag rather than as two separate methods.
+    ///
+    /// This exists so the `CloneIn` derive can emit a *single* recursive traversal that serves
+    /// both `clone_in` (`with_semantic_ids == false`) and `clone_in_with_semantic_ids`
+    /// (`with_semantic_ids == true`), instead of monomorphizing two near-identical traversals over
+    /// the whole AST. The default dispatches to the two methods, so hand-written impls that don't
+    /// distinguish the two modes keep working unchanged.
+    #[inline]
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        with_semantic_ids: bool,
+    ) -> Self::Cloned {
+        if with_semantic_ids {
+            self.clone_in_with_semantic_ids(allocator)
+        } else {
+            self.clone_in(allocator)
+        }
+    }
 }
 
 impl<'alloc, T, C> CloneIn<'alloc> for Option<T>
@@ -52,12 +73,19 @@ where
 {
     type Cloned = Option<C>;
 
+    #[inline]
     fn clone_in(&self, allocator: &'alloc Allocator) -> Self::Cloned {
-        self.as_ref().map(|it| it.clone_in(allocator))
+        self.clone_in_impl(allocator, false)
     }
 
+    #[inline]
     fn clone_in_with_semantic_ids(&self, allocator: &'alloc Allocator) -> Self::Cloned {
-        self.as_ref().map(|it| it.clone_in_with_semantic_ids(allocator))
+        self.clone_in_impl(allocator, true)
+    }
+
+    #[inline]
+    fn clone_in_impl(&self, allocator: &'alloc Allocator, with_semantic_ids: bool) -> Self::Cloned {
+        self.as_ref().map(|it| it.clone_in_impl(allocator, with_semantic_ids))
     }
 }
 
@@ -67,12 +95,23 @@ where
 {
     type Cloned = Box<'new_alloc, C>;
 
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        Box::new_in(self.as_ref().clone_in(allocator), &allocator)
+        self.clone_in_impl(allocator, false)
     }
 
+    #[inline]
     fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        Box::new_in(self.as_ref().clone_in_with_semantic_ids(allocator), &allocator)
+        self.clone_in_impl(allocator, true)
+    }
+
+    #[inline]
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        with_semantic_ids: bool,
+    ) -> Self::Cloned {
+        Box::new_in(self.as_ref().clone_in_impl(allocator, with_semantic_ids), &allocator)
     }
 }
 
@@ -82,43 +121,21 @@ where
 {
     type Cloned = Box<'new_alloc, [C]>;
 
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        let slice = self.as_ref();
-
-        // Compile-time check that `T` and `C` have identical size and alignment - which they always will
-        // with intended usage that `T` and `C` are same types, just with different lifetimes.
-        // This guarantees that layout of clone is same as layout of `slice`,
-        // so we can create `Layout` with `for_value`, which has no runtime checks.
-        const {
-            assert!(
-                size_of::<C>() == size_of::<T>() && align_of::<C>() == align_of::<T>(),
-                "Size and alignment of `T` and `<T as CloneIn>::Cloned` must be the same"
-            );
-        }
-        let layout = Layout::for_value(slice);
-
-        let dst_ptr = allocator.alloc_layout(layout).cast::<C>();
-
-        // SAFETY: We allocated space for `slice.len()` items of type `C`, starting at `dst_ptr`.
-        // Therefore, writing `slice.len()` elements to that memory region is safe.
-        // `C` isn't `Drop`, and allocation is in the arena, so we don't need to worry about a panic
-        // in the loop - can't lead to a memory leak.
-        unsafe {
-            let mut ptr = dst_ptr;
-            for item in slice {
-                ptr.write(item.clone_in(allocator));
-                ptr = ptr.add(1);
-            }
-        }
-
-        // SAFETY: We just initialized `slice.len()` x `C`s, starting at `dst_ptr`
-        let new_slice = unsafe { slice::from_raw_parts_mut(dst_ptr.as_ptr(), slice.len()) };
-        // SAFETY: `NonNull::from(new_slice)` produces a valid pointer. The data is in the arena.
-        // Lifetime of returned `Box` matches the `Allocator` the data was allocated in.
-        unsafe { Box::from_non_null(NonNull::from(new_slice)) }
+        self.clone_in_impl(allocator, false)
     }
 
+    #[inline]
     fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
+    }
+
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        with_semantic_ids: bool,
+    ) -> Self::Cloned {
         let slice = self.as_ref();
 
         // Compile-time check that `T` and `C` have identical size and alignment - which they always will
@@ -142,7 +159,7 @@ where
         unsafe {
             let mut ptr = dst_ptr;
             for item in slice {
-                ptr.write(item.clone_in_with_semantic_ids(allocator));
+                ptr.write(item.clone_in_impl(allocator, with_semantic_ids));
                 ptr = ptr.add(1);
             }
         }
@@ -164,9 +181,23 @@ where
 {
     type Cloned = Vec<'new_alloc, C>;
 
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
+    }
+
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        with_semantic_ids: bool,
+    ) -> Self::Cloned {
         // The implementation below is equivalent to:
-        // `Vec::from_iter_in(self.iter().map(|it| it.clone_in(allocator)), allocator)`
+        // `Vec::from_iter_in(self.iter().map(|it| it.clone_in_impl(allocator, with_semantic_ids)), allocator)`
         // But `Vec::from_iter_in` is inefficient because it performs a bounds check for each item.
         // This is unnecessary in this case as we know the length of the slice with certainty.
         // This implementation takes advantage of that invariant, and skips those checks.
@@ -182,28 +213,7 @@ where
         unsafe {
             let mut ptr = vec.as_mut_ptr();
             for item in slice {
-                ptr.write(item.clone_in(allocator));
-                ptr = ptr.add(1);
-            }
-            vec.set_len(slice.len());
-        }
-
-        vec
-    }
-
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        let slice = self.as_slice();
-
-        let mut vec = Vec::<C>::with_capacity_in(slice.len(), &allocator);
-
-        // SAFETY: We allocated capacity for `slice.len()` elements in `vec`.
-        // Therefore, writing `slice.len()` elements to that memory region is safe.
-        // `C` and `Vec` aren't `Drop`, and allocation is in the arena, so we don't need to worry about
-        // a panic in this loop - can't lead to a memory leak. We just set length at the end.
-        unsafe {
-            let mut ptr = vec.as_mut_ptr();
-            for item in slice {
-                ptr.write(item.clone_in_with_semantic_ids(allocator));
+                ptr.write(item.clone_in_impl(allocator, with_semantic_ids));
                 ptr = ptr.add(1);
             }
             vec.set_len(slice.len());
@@ -222,7 +232,21 @@ where
 {
     type Cloned = HashMap<'new_alloc, CK, CV, S>;
 
+    #[inline]
     fn clone_in(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, false)
+    }
+
+    #[inline]
+    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
+        self.clone_in_impl(allocator, true)
+    }
+
+    fn clone_in_impl(
+        &self,
+        allocator: &'new_alloc Allocator,
+        with_semantic_ids: bool,
+    ) -> Self::Cloned {
         // Keys in original hash map are guaranteed to be unique.
         // Unfortunately, we have no static guarantee that `CloneIn` maintains that uniqueness
         // - original keys (`K`) are guaranteed unique, but cloned keys (`CK`) might not be.
@@ -232,17 +256,9 @@ where
         // So sadly this is a lot slower than it could be, especially for `Copy` types.
         let mut cloned = HashMap::with_capacity_in(self.len(), allocator);
         for (key, value) in self {
-            cloned.insert(key.clone_in(allocator), value.clone_in(allocator));
-        }
-        cloned
-    }
-
-    fn clone_in_with_semantic_ids(&self, allocator: &'new_alloc Allocator) -> Self::Cloned {
-        let mut cloned = HashMap::with_capacity_in(self.len(), allocator);
-        for (key, value) in self {
             cloned.insert(
-                key.clone_in_with_semantic_ids(allocator),
-                value.clone_in_with_semantic_ids(allocator),
+                key.clone_in_impl(allocator, with_semantic_ids),
+                value.clone_in_impl(allocator, with_semantic_ids),
             );
         }
         cloned
