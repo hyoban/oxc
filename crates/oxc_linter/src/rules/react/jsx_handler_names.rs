@@ -447,8 +447,13 @@ fn get_element_name_of_member_expression(member_expr: &JSXMemberExpression) -> C
 }
 
 fn normalize_handler_name(s: &str) -> CompactStr {
-    // Remove whitespace and leading "this." or "props::" or "this.props::"
-    regex!(r"\s+|^this\.|[\w.]*::").replace_all(s, "").into()
+    // Remove whitespace and leading "this."
+    s.strip_prefix("this.")
+        .unwrap_or(s)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .into()
 }
 
 // Tests for the normalize_handler_name function to ensure it correctly strips prefixes and whitespace.
@@ -468,7 +473,6 @@ fn test_normalize_handler_name() {
         normalize_handler_name("this.props.handleChange(42, 'foo', true)"),
         "props.handleChange(42,'foo',true)"
     );
-    assert_eq!(normalize_handler_name("props::handleChange"), "handleChange");
 }
 
 fn get_event_handler_name_from_arrow_function<'a>(
