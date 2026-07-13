@@ -21,7 +21,7 @@ use serde_json::Value;
 fn bad_handler_name_diagnostic(
     span: Span,
     prop_key: &str,
-    handler_name: Option<CompactStr>,
+    handler_name: Option<String>,
     handler_prefix: &str,
 ) -> OxcDiagnostic {
     OxcDiagnostic::warn(
@@ -40,7 +40,7 @@ fn bad_handler_name_diagnostic(
 fn bad_handler_prop_name_diagnostic(
     span: Span,
     prop_key: &str,
-    prop_value: Option<CompactStr>,
+    prop_value: Option<String>,
     handler_prop_prefix: &str,
 ) -> OxcDiagnostic {
     OxcDiagnostic::warn(format!("Invalid handler prop name: {prop_key}"))
@@ -309,7 +309,7 @@ impl Rule for JsxHandlerNames {
                 if !self.check_local_variables {
                     return;
                 }
-                (Some(ident.name.as_str().into()), ident.span, false)
+                (Some(ident.name.to_string()), ident.span, false)
             }
             JSXExpression::StaticMemberExpression(member_expr) => {
                 let (name, span, is_props_handler) =
@@ -396,23 +396,23 @@ fn is_member_expression_callee(arrow_function: &ArrowFunctionExpression<'_>) -> 
 
 fn get_event_handler_name_from_static_member_expression(
     member_expr: &StaticMemberExpression,
-) -> (CompactStr, Span, bool) {
+) -> (String, Span, bool) {
     let name = member_expr.property.name.as_str();
     let span = member_expr.property.span;
     match &member_expr.object {
         Expression::Identifier(ident) => {
             let obj_name = ident.name.as_str();
-            (name.into(), span, obj_name == "props") // props.handleChange or obj.handleChange
+            (name.to_string(), span, obj_name == "props") // props.handleChange or obj.handleChange
         }
         Expression::StaticMemberExpression(expr) => {
             if let Expression::ThisExpression(_) = &expr.object {
                 let obj_name = expr.property.name.as_str();
-                (name.into(), span, obj_name == "props") // this.props.handleChange or this.obj.handleChange
+                (name.to_string(), span, obj_name == "props") // this.props.handleChange or this.obj.handleChange
             } else {
-                (name.into(), span, false) // foo.props.handleChange, props.foo.handleChange, foo.bar.handleChange, etc.
+                (name.to_string(), span, false) // foo.props.handleChange, props.foo.handleChange, foo.bar.handleChange, etc.
             }
         }
-        _ => (name.into(), span, false), // this.handleChange
+        _ => (name.to_string(), span, false), // this.handleChange
     }
 }
 
@@ -446,14 +446,9 @@ fn get_element_name_of_member_expression(member_expr: &JSXMemberExpression) -> C
     }
 }
 
-fn normalize_handler_name(s: &str) -> CompactStr {
+fn normalize_handler_name(s: &str) -> String {
     // Remove whitespace and leading "this."
-    s.strip_prefix("this.")
-        .unwrap_or(s)
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .into()
+    s.strip_prefix("this.").unwrap_or(s).chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 // Tests for the normalize_handler_name function to ensure it correctly strips prefixes and whitespace.
@@ -477,7 +472,7 @@ fn test_normalize_handler_name() {
 
 fn get_event_handler_name_from_arrow_function<'a>(
     arrow_function: &'a ArrowFunctionExpression<'a>,
-) -> Option<(CompactStr, Span, bool)> {
+) -> Option<(String, Span, bool)> {
     if !arrow_function.expression {
         // Ignore arrow functions with block bodies like `() => { this.handleChange() }`.
         // The event handler name can only be extracted from arrow functions
@@ -492,7 +487,7 @@ fn get_event_handler_name_from_arrow_function<'a>(
     };
 
     match &call_expr.callee {
-        Expression::Identifier(ident) => Some((ident.name.as_str().into(), ident.span, false)),
+        Expression::Identifier(ident) => Some((ident.name.to_string(), ident.span, false)),
         Expression::StaticMemberExpression(member_expr) => {
             Some(get_event_handler_name_from_static_member_expression(member_expr))
         }
